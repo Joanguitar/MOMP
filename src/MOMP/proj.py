@@ -141,8 +141,7 @@ def lr2hr_S(
     YA=None,
 ) -> list[int]:
     ii = ii.copy()
-    if sorting is None:
-        sorting = np.argsort([x.shape[0] for x in X])[::-1]
+    sorting = np.argsort([x.shape[0] for x in X])[::-1] if sorting is None else sorting
     X_Ai = [None] * len(X)
     Y_shape = []
     ii_dim = -1
@@ -168,7 +167,9 @@ def lr2hr_S(
         ]
         AX_ii = [
             (
-                np.tensordot(
+                x_ii
+                if a is None
+                else np.tensordot(
                     a,
                     x_ii,
                     axes=(
@@ -176,8 +177,6 @@ def lr2hr_S(
                         [ii_dim for ii_dim in range(len(x_ii.shape))],
                     ),
                 )
-                if a is not None
-                else x_ii
             )
             for a, x_ii in zip(A, X_ii)
         ]
@@ -185,10 +184,10 @@ def lr2hr_S(
         if YA is None:
             YA = Y.conj().reshape(Y_shape + [-1])
             for a in A:
-                if a is not None:
-                    YA = np.tensordot(YA, a, axes=(0, 0))
-                else:
+                if a is None:
                     YA = YA.transpose([ii for ii in range(1, len(YA.shape))] + [0])
+                else:
+                    YA = np.tensordot(YA, a, axes=(0, 0))
     td_axis_r = [ii_dimp for ii_dimp in range(len(X) - 1)]
     for ii_dim in sorting:
         iii = ii[ii_dim]
@@ -210,13 +209,13 @@ def lr2hr_S(
                 if ii_dimp != ii_dim
             ]
             td_axis_r = [ii_dimp for ii_dimp in range(len(td_axis_l))]
-            if A[X_Ai[ii_dim]] is not None:
+            if A[X_Ai[ii_dim]] is None:
+                ax = X[ii_dim]
+            else:
                 ax_niii = np.tensordot(
                     A[X_Ai[ii_dim]], x_niii, axes=(td_axis_l, td_axis_r)
                 )
                 ax = np.dot(ax_niii, X[ii_dim])
-            else:
-                ax = X[ii_dim]
             YAX_nXiidim = np.tensordot(
                 Y.conj().reshape(Y_shape + [-1]),
                 compute_X_ii(
@@ -470,19 +469,22 @@ class SMOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
         if YA is None:
             YA = Y_res.conj().reshape(self.Y_shape + [-1])
             for a in self.A:
-                if a is not None:
-                    YA = np.tensordot(YA, a, axes=(0, 0))
-                else:
+                if a is None:
                     YA = YA.transpose([ii for ii in range(1, len(YA.shape))] + [0])
+                else:
+                    YA = np.tensordot(YA, a, axes=(0, 0))
         if self.normallized:
             AX = self.A.copy()
             YAX = YA.copy()
             for ii_dim, sp, spm in zip(
                 self.sorting, self.sorting_pre, self.sorting_pre_mult
             ):
-                AX[self.X_Ai[ii_dim]] = np.tensordot(
-                    AX[self.X_Ai[ii_dim]], self.X[ii_dim], axes=(1 + spm, 0)
-                )
+                if AX[self.X_Ai[ii_dim]] is None:
+                    AX[self.X_Ai[ii_dim]] = self.X[ii_dim]
+                else:
+                    AX[self.X_Ai[ii_dim]] = np.tensordot(
+                        AX[self.X_Ai[ii_dim]], self.X[ii_dim], axes=(1 + spm, 0)
+                    )
                 YAX = np.tensordot(YAX, self.X[ii_dim], axes=(1 + sp, 0))
                 AX_norm2 = vnorm2(
                     AX[self.X_Ai[ii_dim]].reshape([-1, AX[self.X_Ai[ii_dim]].shape[-1]])
@@ -518,7 +520,9 @@ class SMOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
         ]
         AX_ii = [
             (
-                np.tensordot(
+                x_ii
+                if a is None
+                else np.tensordot(
                     a,
                     x_ii,
                     axes=(
@@ -526,8 +530,6 @@ class SMOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
                         [ii_dim for ii_dim in range(len(x_ii.shape))],
                     ),
                 )
-                if a is not None
-                else x_ii
             )
             for a, x_ii in zip(self.A, X_ii)
         ]
@@ -602,7 +604,9 @@ class SMOMP_proj(ProjAbstract[ShapeType, DType]):
             ]
             AX_ii = [
                 (
-                    np.tensordot(
+                    x_ii
+                    if a is None
+                    else np.tensordot(
                         a,
                         x_ii,
                         axes=(
@@ -610,8 +614,6 @@ class SMOMP_proj(ProjAbstract[ShapeType, DType]):
                             [ii_dim for ii_dim in range(len(x_ii.shape))],
                         ),
                     )
-                    if a is not None
-                    else x_ii
                 )
                 for a, x_ii in zip(self.A, X_ii)
             ]
@@ -649,15 +651,15 @@ class SMOMP_proj(ProjAbstract[ShapeType, DType]):
                         if ii_dimp != ii_dim
                     ]
                     td_axis_r = [ii_dimp for ii_dimp in range(len(td_axis_l))]
-                    if self.A[self.X_Ai[ii_dim]] is not None:
+                    if self.A[self.X_Ai[ii_dim]] is None:
+                        ax = self.X[ii_dim]
+                    else:
                         ax_niii = np.tensordot(
                             self.A[self.X_Ai[ii_dim]],
                             x_niii,
                             axes=(td_axis_l, td_axis_r),
                         )
                         ax = np.dot(ax_niii, self.X[ii_dim])
-                    else:
-                        ax = self.X[ii_dim]
                     # HERE!!!
                     YAX_nXiidim = np.tensordot(
                         Y_res.conj().reshape(self.Y_shape + [-1]),
@@ -714,7 +716,9 @@ class SMOMP_proj(ProjAbstract[ShapeType, DType]):
         ]
         AX_ii = [
             (
-                np.tensordot(
+                x_ii
+                if a is None
+                else np.tensordot(
                     a,
                     x_ii,
                     axes=(
@@ -722,8 +726,6 @@ class SMOMP_proj(ProjAbstract[ShapeType, DType]):
                         [ii_dim for ii_dim in range(len(x_ii.shape))],
                     ),
                 )
-                if a is not None
-                else x_ii
             )
             for a, x_ii in zip(self.A, X_ii)
         ]
