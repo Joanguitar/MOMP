@@ -1,11 +1,41 @@
+from abc import ABC, abstractmethod
+
 import numpy as np
 
-class General:
-    def __init__(self, maxIter=None, minErr=None, minRelErr=None):
+from MOMP.typing import YType
+
+
+class StopAbstract(ABC):
+    @abstractmethod
+    def __call__(
+        self,
+        Y: YType,
+        Y_res: YType,
+        AX_I: np.ndarray[tuple[int, ...], int],
+        *args,
+        **kwargs
+    ): ...
+
+
+class General(StopAbstract):
+    def __init__(
+        self,
+        maxIter: None | int = None,
+        minErr: None | float = None,
+        minRelErr: None | float = None,
+    ):
         self.maxIter = maxIter
         self.minErr = minErr
         self.minRelErr = minRelErr
-    def __call__(self, Y, Y_res, AX_I, *args, **kwargs):
+
+    def __call__(
+        self,
+        Y: YType,
+        Y_res: YType,
+        AX_I: np.ndarray[tuple[int, ...], int],
+        *args,
+        **kwargs
+    ):
         if self.maxIter is not None and AX_I.shape[-1] >= self.maxIter:
             return True
         Y_res_norm = np.linalg.norm(Y_res) / np.sqrt(Y_res.shape[-1])
