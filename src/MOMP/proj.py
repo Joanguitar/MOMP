@@ -18,7 +18,10 @@ def vnorm2(X: np.ndarray):
 # Abstract class
 class ProjAbstract(ABC, Generic[ShapeType, DType]):
     @abstractmethod
-    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs) -> arrType[DType]: ...
+    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs): ...
+
+    @abstractmethod
+    def __getitem__(self, ii) -> arrType[DType]: ...
 
 
 # OMP projection step
@@ -27,11 +30,14 @@ class OMP_proj(ProjAbstract[ShapeType, DType]):
         self.X = X
         self.X_norm = X / vnorm(X)[np.newaxis]
 
+    def __getitem__(self, ii):
+        return self.X[:, ii]
+
     def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
         Y_res_X = np.dot(np.conj(Y_res).T, self.X_norm)
         Y_res_X_norm = vnorm(Y_res_X)
         ii = np.argmax(Y_res_X_norm)
-        return ii, self.X[:, ii]
+        return ii
 
 
 class OMP_proj_FT(ProjAbstract[ShapeType, DType]):
@@ -40,23 +46,26 @@ class OMP_proj_FT(ProjAbstract[ShapeType, DType]):
         if res < 5:  # pragma: no cover
             raise ValueError("res must be at least 5")
         self.res = res
-        self.theta_dom_inital = []
 
     def build(self, Y_res: YType[ShapeType, DType], **kwargs):
-        theta_dom = np.linspace(0, 2 * np.pi, 2 * len(Y_res) + 1)[:-1]
+        self.Y_len = len(Y_res)
+        theta_dom = np.linspace(0, 2 * np.pi, 2 * self.Y_len + 1)[:-1]
         self.theta_dom_inital = theta_dom.copy()
-        self.X_initial = np.exp(1j * theta_dom[None] * np.arange(len(Y_res))[:, None])
-        theta_delta = np.pi / len(Y_res)
+        self.X_initial = np.exp(1j * theta_dom[None] * np.arange(self.Y_len)[:, None])
+        theta_delta = np.pi / self.Y_len
         self.theta_dom = []
         self.X = []
         for _ in range(self.steps):
             theta_delta *= (2 - 1 / (self.res + 1)) / (self.res - 1)
             theta_dom = np.linspace(-theta_delta, theta_delta, self.res)
             self.theta_dom.append(theta_dom.copy())
-            self.X.append(np.exp(1j * theta_dom[None] * np.arange(len(Y_res))[:, None]))
+            self.X.append(np.exp(1j * theta_dom[None] * np.arange(self.Y_len)[:, None]))
+
+    def __getitem__(self, ii):
+        return np.exp(1j * ii * np.arange(self.Y_len))
 
     def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
-        if len(self.theta_dom_inital) != 2 * len(Y_res):
+        if not hasattr(self, "Y_len"):
             self.build(Y_res)
         Y_res_X = np.dot(np.conj(Y_res).T, self.X_initial)
         Y_res_X_norm = vnorm(Y_res_X)
@@ -65,12 +74,12 @@ class OMP_proj_FT(ProjAbstract[ShapeType, DType]):
         for theta_dom, X in zip(self.theta_dom, self.X):
             Y_res_X = np.dot(
                 np.conj(Y_res).T,
-                np.exp(1j * theta * np.arange(len(Y_res))[:, None]) * X,
+                np.exp(1j * theta * np.arange(self.Y_len)[:, None]) * X,
             )
             Y_res_X_norm = vnorm(Y_res_X)
             ii = np.argmax(Y_res_X_norm)
             theta += theta_dom[ii]
-        return theta, np.exp(1j * theta * np.arange(len(Y_res)))
+        return theta
 
 
 # Auxiliar functions for MOMP and SMOMP
@@ -96,7 +105,7 @@ def lr2hr(
     sorting=None,
     normallized=True,
     YA=None,
-):
+) -> list[int]:
     ii = ii.copy()
     if sorting is None:
         sorting = np.argsort([x.shape[0] for x in X])[::-1]
@@ -277,6 +286,16 @@ class MOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
                 if s < sp:
                     self.sorting_pre[ii_dim] -= 1
 
+    def __getitem__(self, ii):
+        AX = self.A.copy()
+        for ii_dim, sp in zip(self.sorting, self.sorting_pre):
+            iii = ii[ii_dim]
+            if self.X_hr is None:
+                AX = np.tensordot(AX, self.X[ii_dim][iii], axes=(1 + sp, 0))
+            else:
+                AX = np.tensordot(AX, self.X_hr[ii_dim][iii], axes=(1 + sp, 0))
+        return AX
+
     def __call__(self, Y_res: YType[ShapeType, DType], YA=None, **kwargs):
         ii = [None] * len(self.sorting)
         if self.normallized:
@@ -305,15 +324,7 @@ class MOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
             ii = lr2hr(
                 ii, Y_res, self.A, self.X_hr, self.X, self.sorting, self.normallized, YA
             )
-        # Reconstruct AX
-        AX = self.A.copy()
-        for ii_dim, sp in zip(self.sorting, self.sorting_pre):
-            iii = ii[ii_dim]
-            if self.X_hr is None:
-                AX = np.tensordot(AX, self.X[ii_dim][iii], axes=(1 + sp, 0))
-            else:
-                AX = np.tensordot(AX, self.X_hr[ii_dim][iii], axes=(1 + sp, 0))
-        return ii, AX
+        return ii
 
 
 class MOMP_OMP_proj(ProjAbstract[ShapeType, DType]):
@@ -334,14 +345,31 @@ class MOMP_OMP_proj(ProjAbstract[ShapeType, DType]):
         self.OMP_proj = OMP_proj(X_OMP.reshape([X_OMP.shape[0], -1]))
         self.X = X
         self.X_lr = X_lr
-        self.sorting = sorting
         self.normallized = normallized
+        sorting = (
+            np.argsort([x.shape[0] for x in self.X])[::-1]
+            if sorting is None
+            else sorting
+        )
+        self.sorting = sorting
+        self.sorting_pre = sorting.copy()
+        for ii_dim, sp in enumerate(self.sorting):
+            for s in self.sorting[:ii_dim]:
+                if s < sp:
+                    self.sorting_pre[ii_dim] -= 1
+
+    def __getitem__(self, ii):
+        AX = self.A.copy()
+        for ii_dim, sp in zip(self.sorting, self.sorting_pre):
+            iii = ii[ii_dim]
+            AX = np.tensordot(AX, self.X[ii_dim][iii], axes=(1 + sp, 0))
+        return AX
 
     def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
-        ii, X_ii = self.OMP_proj(Y_res)
+        ii = self.OMP_proj(Y_res)
         ii = list(np.unravel_index(ii, self.OMP_shape))
         ii = lr2hr(ii, Y_res, self.A, self.X, self.X_lr, self.sorting, self.normallized)
-        return ii, X_ii
+        return ii
 
 
 # MOMP projection step
@@ -366,13 +394,25 @@ class MOMP_proj(ProjAbstract[ShapeType, DType]):
             initial = MOMP_greedy_proj(A, X, sorting=sorting, normallized=normallized)
         self.initial = initial
 
+    def __getitem__(self, ii):
+        X_ii = compute_X_ii([x[:, iii] for x, iii in zip(self.X, ii)])
+        AX_ii = np.tensordot(
+            self.A,
+            X_ii,
+            axes=(
+                [ii_dim + 1 for ii_dim in range(len(self.sorting))],
+                [ii_dim for ii_dim in range(len(self.sorting))],
+            ),
+        )
+        return AX_ii
+
     def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
         # Initial estimation
         if self.normallized:
-            ii, _ = self.initial(Y_res)
+            ii = self.initial(Y_res)
         else:
             YA = np.tensordot(np.conj(Y_res), self.A, axes=(0, 0))
-            ii, _ = self.initial(Y_res, YA=YA)
+            ii = self.initial(Y_res, YA=YA)
         # Refinement iterations
         td_axis_r = [ii_dimp for ii_dimp in range(len(self.X) - 1)]
         for _ in range(self.n):
@@ -403,17 +443,7 @@ class MOMP_proj(ProjAbstract[ShapeType, DType]):
                     YAX_norm = vnorm(YAX)
                     iii = np.argmax(YAX_norm)
                 ii[ii_dim] = iii
-        # Compute X_ii
-        X_ii = compute_X_ii([x[:, iii] for x, iii in zip(self.X, ii)])
-        AX_ii = np.tensordot(
-            self.A,
-            X_ii,
-            axes=(
-                [ii_dim + 1 for ii_dim in range(len(self.sorting))],
-                [ii_dim for ii_dim in range(len(self.sorting))],
-            ),
-        )
-        return ii, AX_ii
+        return ii
 
 
 # SMOMP projection initialization step
@@ -464,8 +494,49 @@ class SMOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
                 if s < sp and self.X_Ai[s] == self.X_Ai[sp]:
                     self.sorting_pre_mult[ii_dim] += 1
 
+    def __getitem__(self, ii):
+        X_ii = [
+            compute_X_ii(
+                [
+                    (self.X if self.X_hr is None else self.X_hr)[ii_dim][:, ii[ii_dim]]
+                    for ii_dim in range(len(self.X))
+                    if self.X_Ai[ii_dim] == ii_a
+                ]
+            )
+            for ii_a, a in enumerate(self.A)
+        ]
+        AX_ii = [
+            (
+                x_ii
+                if a is None
+                else np.tensordot(
+                    a,
+                    x_ii,
+                    axes=(
+                        [ii_dim for ii_dim in range(1, len(a.shape))],
+                        [ii_dim for ii_dim in range(len(x_ii.shape))],
+                    ),
+                )
+            )
+            for a, x_ii in zip(self.A, X_ii)
+        ]
+        AX_ii = [
+            ax_ii.reshape(
+                [
+                    len(ax_ii) if ii_dimp == ii_dim else 1
+                    for ii_dimp in range(len(AX_ii))
+                ]
+            )
+            for ii_dim, ax_ii in enumerate(AX_ii)
+        ]
+        AX_ii_prod = 1
+        for ax_ii in AX_ii:
+            AX_ii_prod = AX_ii_prod * ax_ii
+        AX_ii = AX_ii_prod.ravel()
+        return AX_ii
+
     def __call__(self, Y_res: YType[ShapeType, DType], YA=None, **kwargs):
-        ii = [None] * len(self.sorting)
+        ii = [0] * len(self.sorting)
         if YA is None:
             YA = Y_res.conj().reshape(self.Y_shape + [-1])
             for a in self.A:
@@ -507,46 +578,7 @@ class SMOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
             ii = lr2hr_S(
                 ii, Y_res, self.A, self.X_hr, self.X, self.sorting, self.normallized, YA
             )
-        # Reconstruct AX
-        X_ii = [
-            compute_X_ii(
-                [
-                    (self.X if self.X_hr is None else self.X_hr)[ii_dim][:, ii[ii_dim]]
-                    for ii_dim in range(len(self.X))
-                    if self.X_Ai[ii_dim] == ii_a
-                ]
-            )
-            for ii_a, a in enumerate(self.A)
-        ]
-        AX_ii = [
-            (
-                x_ii
-                if a is None
-                else np.tensordot(
-                    a,
-                    x_ii,
-                    axes=(
-                        [ii_dim for ii_dim in range(1, len(a.shape))],
-                        [ii_dim for ii_dim in range(len(x_ii.shape))],
-                    ),
-                )
-            )
-            for a, x_ii in zip(self.A, X_ii)
-        ]
-        AX_ii = [
-            ax_ii.reshape(
-                [
-                    len(ax_ii) if ii_dimp == ii_dim else 1
-                    for ii_dimp in range(len(AX_ii))
-                ]
-            )
-            for ii_dim, ax_ii in enumerate(AX_ii)
-        ]
-        AX_ii_prod = 1
-        for ax_ii in AX_ii:
-            AX_ii_prod = AX_ii_prod * ax_ii
-        AX_ii = AX_ii_prod.ravel()
-        return ii, AX_ii
+        return ii
 
 
 # SMOMP projection step
@@ -587,10 +619,52 @@ class SMOMP_proj(ProjAbstract[ShapeType, DType]):
             initial = SMOMP_greedy_proj(A, X, sorting=sorting, normallized=normallized)
         self.initial = initial
 
-    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
+    def __getitem__(self, ii: list[int]):
+        # Compute X_ii
+        X_ii = [
+            compute_X_ii(
+                [
+                    self.X[ii_dim][:, ii[ii_dim]]
+                    for ii_dim in range(len(self.X))
+                    if self.X_Ai[ii_dim] == ii_a
+                ]
+            )
+            for ii_a, a in enumerate(self.A)
+        ]
+        AX_ii = [
+            (
+                x_ii
+                if a is None
+                else np.tensordot(
+                    a,
+                    x_ii,
+                    axes=(
+                        [ii_dim for ii_dim in range(1, len(a.shape))],
+                        [ii_dim for ii_dim in range(len(x_ii.shape))],
+                    ),
+                )
+            )
+            for a, x_ii in zip(self.A, X_ii)
+        ]
+        AX_ii = [
+            ax_ii.reshape(
+                [
+                    len(ax_ii) if ii_dimp == ii_dim else 1
+                    for ii_dimp in range(len(AX_ii))
+                ]
+            )
+            for ii_dim, ax_ii in enumerate(AX_ii)
+        ]
+        AX_ii_prod = 1
+        for ax_ii in AX_ii:
+            AX_ii_prod = AX_ii_prod * ax_ii
+        AX_ii = AX_ii_prod.ravel()
+        return AX_ii
+
+    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs) -> list[int]:
         # Initial estimation
         if self.normallized:
-            ii, _ = self.initial(Y_res)
+            ii = self.initial(Y_res)
             # Compute AX_ii
             X_ii = [
                 compute_X_ii(
@@ -624,7 +698,7 @@ class SMOMP_proj(ProjAbstract[ShapeType, DType]):
                     YA = YA.transpose([ii for ii in range(1, len(YA.shape))] + [0])
                 else:
                     YA = np.tensordot(YA, a, axes=(0, 0))
-            ii, _ = self.initial(Y_res, YA=YA)
+            ii = self.initial(Y_res, YA=YA)
         # Refinement iterations
         for _ in range(self.n):
             for ii_dim in self.sorting:
@@ -703,43 +777,4 @@ class SMOMP_proj(ProjAbstract[ShapeType, DType]):
                     YAX_norm = vnorm(YAX)
                     iii = np.argmax(YAX_norm)
                 ii[ii_dim] = iii
-        # Compute X_ii
-        X_ii = [
-            compute_X_ii(
-                [
-                    self.X[ii_dim][:, ii[ii_dim]]
-                    for ii_dim in range(len(self.X))
-                    if self.X_Ai[ii_dim] == ii_a
-                ]
-            )
-            for ii_a, a in enumerate(self.A)
-        ]
-        AX_ii = [
-            (
-                x_ii
-                if a is None
-                else np.tensordot(
-                    a,
-                    x_ii,
-                    axes=(
-                        [ii_dim for ii_dim in range(1, len(a.shape))],
-                        [ii_dim for ii_dim in range(len(x_ii.shape))],
-                    ),
-                )
-            )
-            for a, x_ii in zip(self.A, X_ii)
-        ]
-        AX_ii = [
-            ax_ii.reshape(
-                [
-                    len(ax_ii) if ii_dimp == ii_dim else 1
-                    for ii_dimp in range(len(AX_ii))
-                ]
-            )
-            for ii_dim, ax_ii in enumerate(AX_ii)
-        ]
-        AX_ii_prod = 1
-        for ax_ii in AX_ii:
-            AX_ii_prod = AX_ii_prod * ax_ii
-        AX_ii = AX_ii_prod.ravel()
-        return ii, AX_ii
+        return ii
