@@ -1,16 +1,17 @@
 from abc import ABC, abstractmethod
+from typing import Generic
 
 import numpy as np
 
-from MOMP.typing import YType
+from MOMP.typing import DType, ShapeType, YType
 
 
-class StopAbstract(ABC):
+class StopAbstract(ABC, Generic[ShapeType, DType]):
     @abstractmethod
     def __call__(
         self,
-        Y: YType,
-        Y_res: YType,
+        Y: YType[ShapeType, DType],
+        Y_res: YType[ShapeType, DType],
         AX_I: np.ndarray[tuple[int, ...], int],
         *args,
         **kwargs
@@ -30,9 +31,9 @@ class General(StopAbstract):
 
     def __call__(
         self,
-        Y: YType,
-        Y_res: YType,
-        AX_I: np.ndarray[tuple[int, ...], int],
+        Y: YType[ShapeType, DType],
+        Y_res: YType[ShapeType, DType],
+        AX_I: np.ndarray[ShapeType, int],
         *args,
         **kwargs
     ):

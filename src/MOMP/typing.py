@@ -1,6 +1,10 @@
-from typing import TypeAlias, TypeVar
+from typing import Any, TypeAlias, TypeVar
 
 import numpy as np
 
-YType = TypeVar("YType", bound=np.ndarray)
-AX_IType: TypeAlias = np.ndarray[tuple[int, ...], np.integer]
+ShapeType = TypeVar("ShapeType", bound=tuple[int, ...])
+DType = TypeVar("DType", bound=np.dtype[Any])
+
+matType: TypeAlias = np.ndarray[tuple[int, int], DType]
+YType: TypeAlias = np.ndarray[ShapeType, DType]
+AX_IType: TypeAlias = np.ndarray[ShapeType, np.integer]

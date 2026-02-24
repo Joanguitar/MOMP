@@ -1,28 +1,40 @@
+from abc import ABC, abstractmethod
+from typing import Generic
+
 import numpy as np
 
+from MOMP.typing import DType, ShapeType, YType, matType
 
-def vnorm(X):
+
+# Vector norm and norm squared
+def vnorm(X: np.ndarray):
     return np.linalg.norm(X, ord=2, axis=0)
 
 
-def vnorm2(X):
-    return np.sum(np.real(X * X.conj()), axis=0)
+def vnorm2(X: np.ndarray):
+    return np.sum(np.abs(X) ** 2, axis=0)
+
+
+# Abstract class
+class ProjAbstract(ABC, Generic[ShapeType, DType]):
+    @abstractmethod
+    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs): ...
 
 
 # OMP projection step
-class OMP_proj:
-    def __init__(self, X):
+class OMP_proj(ProjAbstract[ShapeType, DType]):
+    def __init__(self, X: matType[DType]):
         self.X = X
         self.X_norm = X / vnorm(X)[np.newaxis]
 
-    def __call__(self, Y_res):
+    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
         Y_res_X = np.dot(np.conj(Y_res).T, self.X_norm)
         Y_res_X_norm = vnorm(Y_res_X)
         ii = np.argmax(Y_res_X_norm)
         return ii, self.X[:, ii]
 
 
-class OMP_proj_FT:
+class OMP_proj_FT(ProjAbstract[ShapeType, DType]):
     def __init__(self, steps=3, res=7):
         self.steps = steps
         if res < 5:
@@ -30,7 +42,7 @@ class OMP_proj_FT:
         self.res = res
         self.theta_dom_inital = []
 
-    def build(self, Y_res):
+    def build(self, Y_res: YType[ShapeType, DType], **kwargs):
         theta_dom = np.linspace(0, 2 * np.pi, 2 * len(Y_res) + 1)[:-1]
         self.theta_dom_inital = theta_dom.copy()
         self.X_initial = np.exp(1j * theta_dom[None] * np.arange(len(Y_res))[:, None])
@@ -43,9 +55,8 @@ class OMP_proj_FT:
             self.theta_dom.append(theta_dom.copy())
             self.X.append(np.exp(1j * theta_dom[None] * np.arange(len(Y_res))[:, None]))
 
-    def __call__(self, Y_res):
+    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
         if len(self.theta_dom_inital) != 2 * len(Y_res):
-            print("BUILD")
             self.build(Y_res)
         Y_res_X = np.dot(np.conj(Y_res).T, self.X_initial)
         Y_res_X_norm = vnorm(Y_res_X)
@@ -63,7 +74,7 @@ class OMP_proj_FT:
 
 
 # Auxiliar functions for MOMP and SMOMP
-def compute_X_ii(X_iii):
+def compute_X_ii(X_iii: list[matType[DType]]):
     sorting = np.argsort([x.shape[0] for x in X_iii])
     X_ii = 1
     for ii_dim in sorting:
@@ -76,7 +87,16 @@ def compute_X_ii(X_iii):
     return X_ii
 
 
-def lr2hr(ii, Y, A, X, X_lr, sorting=None, normallized=True, YA=None):
+def lr2hr(
+    ii,
+    Y: YType[ShapeType, DType],
+    A,
+    X: list[matType[DType]],
+    X_lr: list[matType[DType]],
+    sorting=None,
+    normallized=True,
+    YA=None,
+):
     ii = ii.copy()
     if sorting is None:
         sorting = np.argsort([x.shape[0] for x in X])[::-1]
@@ -110,7 +130,16 @@ def lr2hr(ii, Y, A, X, X_lr, sorting=None, normallized=True, YA=None):
     return ii
 
 
-def lr2hr_S(ii, Y, A, X, X_lr, sorting=None, normallized=True, YA=None):
+def lr2hr_S(
+    ii,
+    Y: YType[ShapeType, DType],
+    A,
+    X: list[matType[DType]],
+    X_lr: list[matType[DType]],
+    sorting=None,
+    normallized=True,
+    YA=None,
+):
     ii = ii.copy()
     if sorting is None:
         sorting = np.argsort([x.shape[0] for x in X])[::-1]
@@ -223,8 +252,15 @@ def lr2hr_S(ii, Y, A, X, X_lr, sorting=None, normallized=True, YA=None):
 
 
 # MOMP projection initialization steps
-class MOMP_greedy_proj:
-    def __init__(self, A, X, X_lr=None, sorting=None, normallized=True):
+class MOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
+    def __init__(
+        self,
+        A,
+        X: list[matType[DType]],
+        X_lr: None | list[matType[DType]] = None,
+        sorting=None,
+        normallized=True,
+    ):
         self.A = A
         if X_lr is None:
             self.X = X
@@ -242,7 +278,7 @@ class MOMP_greedy_proj:
                 if s < sp:
                     self.sorting_pre[ii_dim] -= 1
 
-    def __call__(self, Y_res, YA=None, *args, **kwargs):
+    def __call__(self, Y_res: YType[ShapeType, DType], YA=None, **kwargs):
         ii = [None] * len(self.sorting)
         if self.normallized:
             AX = self.A.copy()
@@ -273,8 +309,10 @@ class MOMP_greedy_proj:
         return ii
 
 
-class MOMP_OMP_proj:
-    def __init__(self, A, X, X_lr, normallized=True):
+class MOMP_OMP_proj(ProjAbstract[ShapeType, DType]):
+    def __init__(
+        self, A, X: list[matType[DType]], X_lr: list[matType[DType]], normallized=True
+    ):
         self.A = A
         self.OMP_shape = [x.shape[1] for x in X_lr]
         X_OMP = A
@@ -285,7 +323,7 @@ class MOMP_OMP_proj:
         self.X_lr = X_lr
         self.normallized = normallized
 
-    def __call__(self, Y_res, *args, **kwargs):
+    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
         ii = np.ind2sub(self.OMP_proj(Y_res), self.OMP_shape)
         ii = np.ind2sub(ii, self.OMP_shape)
         ii = lr2hr(ii, Y_res, self.A, self.X, self.X_lr, self.sorting, self.normallized)
@@ -293,8 +331,16 @@ class MOMP_OMP_proj:
 
 
 # MOMP projection step
-class MOMP_proj:
-    def __init__(self, A, X, n=2, initial=None, sorting=None, normallized=True):
+class MOMP_proj(ProjAbstract[ShapeType, DType]):
+    def __init__(
+        self,
+        A,
+        X: list[matType[DType]],
+        n=2,
+        initial=None,
+        sorting=None,
+        normallized=True,
+    ):
         self.A = A
         self.X = X
         self.n = n
@@ -306,7 +352,7 @@ class MOMP_proj:
             initial = MOMP_greedy_proj(A, X, sorting=sorting, normallized=normallized)
         self.initial = initial
 
-    def __call__(self, Y_res):
+    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
         # Initial estimation
         if self.normallized:
             ii = self.initial(Y_res)
@@ -357,8 +403,15 @@ class MOMP_proj:
 
 
 # SMOMP projection initialization step
-class SMOMP_greedy_proj:
-    def __init__(self, A, X, X_lr=None, sorting=None, normallized=True):
+class SMOMP_greedy_proj(ProjAbstract[ShapeType, DType]):
+    def __init__(
+        self,
+        A,
+        X: list[matType[DType]],
+        X_lr: None | list[matType[DType]] = None,
+        sorting=None,
+        normallized=True,
+    ):
         self.A = A
         if X_lr is None:
             self.X = X
@@ -397,7 +450,7 @@ class SMOMP_greedy_proj:
                 if s < sp and self.X_Ai[s] == self.X_Ai[sp]:
                     self.sorting_pre_mult[ii_dim] += 1
 
-    def __call__(self, Y_res, YA=None, *args, **kwargs):
+    def __call__(self, Y_res: YType[ShapeType, DType], YA=None, **kwargs):
         ii = [None] * len(self.sorting)
         if YA is None:
             YA = Y_res.conj().reshape(self.Y_shape + [-1])
@@ -441,8 +494,16 @@ class SMOMP_greedy_proj:
 
 
 # SMOMP projection step
-class SMOMP_proj:
-    def __init__(self, A, X, n=2, initial=None, sorting=None, normallized=True):
+class SMOMP_proj(ProjAbstract[ShapeType, DType]):
+    def __init__(
+        self,
+        A,
+        X: list[matType[DType]],
+        n=2,
+        initial=None,
+        sorting=None,
+        normallized=True,
+    ):
         self.A = A
         self.X = X
         self.X_Ai = [None] * len(X)
@@ -470,7 +531,7 @@ class SMOMP_proj:
             initial = SMOMP_greedy_proj(A, X, sorting=sorting, normallized=normallized)
         self.initial = initial
 
-    def __call__(self, Y_res):
+    def __call__(self, Y_res: YType[ShapeType, DType], **kwargs):
         # Initial estimation
         if self.normallized:
             ii = self.initial(Y_res)

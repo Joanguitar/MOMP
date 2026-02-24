@@ -215,8 +215,7 @@ elif method == "SMOMP":
         (L_invW_x_U, FE_conv_x_U), X, initial=proj_init, normallized=False
     )
 else:
-    print("Method {} not implemented".format(method))
-    raise
+    raise NotImplementedError(f"Method {method} not implemented")
 alg = MOMP.mp.OMP(proj, stop)
 
 # Load data
