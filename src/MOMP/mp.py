@@ -30,7 +30,7 @@ class MP(MatchingPursuitAbstract[ShapeType, DType]):
             Y = Y[..., np.newaxis]
         # Initialization
         I = []
-        AX_I = np.array([])
+        AX_I = np.zeros((Y.shape[0], 0))
         alpha = np.zeros((0, Y.shape[1]))
         Y_res = Y.copy()
         # Loop
@@ -39,9 +39,9 @@ class MP(MatchingPursuitAbstract[ShapeType, DType]):
             AX_ii = self.proj[ii]
             I.append(ii)
             AX_I = np.concatenate([AX_I, AX_ii[:, np.newaxis]], axis=1)
-            alpha_ii = np.dot(AX_ii.conj(), Y_res)
-            alpha = np.concatenate([alpha, alpha_ii[np.newaxis]], axis=0)
-            Y_res -= AX_ii * alpha_ii
+            alpha_ii = np.linalg.lstsq(AX_ii[:, np.newaxis], Y_res, rcond=None)[0]
+            alpha = np.concatenate([alpha, alpha_ii], axis=0)
+            Y_res -= AX_ii[:, np.newaxis] * alpha_ii
         # Undo flatness
         if bool_flat:
             alpha = alpha[:, 0]
