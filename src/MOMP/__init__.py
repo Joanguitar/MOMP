@@ -1,3 +1,1 @@
-from . import mp
-from . import proj
-from . import stop
+from . import mp, proj, stop
