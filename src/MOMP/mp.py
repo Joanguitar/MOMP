@@ -108,7 +108,8 @@ class OMPmultiproj(MatchingPursuitAbstract[ShapeType, DType]):
             proj_best = -1
             ii_p = -1
             for ii_proj, proj in enumerate(self.projs):
-                ii_c, AX_ii_c = proj(Y_res)
+                ii_c = proj(Y_res)
+                AX_ii_c = proj[ii_c]
                 proj_c = np.linalg.norm(
                     np.dot(AX_ii_c.conj(), Y_res), ord=2
                 ) / np.linalg.norm(AX_ii_c, ord=2)

@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
+from scipy.linalg import hadamard
 
-from MOMP.mp import MP, OMP
+from MOMP.mp import MP, OMP, OMPmultiproj
 from MOMP.proj import (
     MOMP_greedy_proj,
     MOMP_OMP_proj,
@@ -128,9 +129,51 @@ SMOMPs_2 = [
     + [(proj, Y_SMOMP) for proj in SMOMPs]
     + [(proj, Y_SMOMP_2) for proj in SMOMPs_2],
 )
-def test_omp(proj, Y, mp_class):
+def test_mp(proj, Y, mp_class):
+    # Flat test
     stop = General(maxIter=1)
     mp = mp_class(proj, stop)
     I, alpha = mp(Y)
     X = proj[I[0]]
     assert np.allclose(Y, X * alpha[0])
+    # 1D test
+    stop = General(maxIter=1)
+    mp = mp_class(proj, stop)
+    I, alpha = mp(Y[:, None])
+    X = proj[I[0]]
+    assert np.allclose(Y[:, None], X * alpha[0])
+
+
+X_OMP_1 = np.fft.fft(np.eye(8))
+X_OMP_2 = hadamard(8)
+
+
+@pytest.mark.parametrize("flat", (True, False))
+@pytest.mark.parametrize("ii_2", range(2, 4))
+@pytest.mark.parametrize("ii_1", range(2, 4))
+def test_multimp(ii_1: int, ii_2: int, flat: bool):
+    Y = X_OMP_1[:, ii_1] + X_OMP_2[:, ii_2]
+    if not flat:
+        Y = Y[:, None]
+    stop = General(maxIter=2)
+    mp = OMPmultiproj([OMP_proj(X_OMP_1), OMP_proj(X_OMP_2)], stop)
+    print(X_OMP_2)
+    Ind, I, alpha = mp(Y)
+    # Perfect index match
+    ind, ii = Ind[0], I[0]
+    match ind:
+        case 0:
+            assert ii == ii_1
+        case 1:
+            assert ii == ii_2
+        case _:
+            raise ValueError("ind must be 0 or 1")
+    # Reconstruction
+    Y_pred = np.zeros_like(Y)
+    print(alpha)
+    for ind, ii, a in zip(Ind, I, alpha):
+        if flat:
+            Y_pred += mp.projs[ind][ii] * a
+        else:
+            Y_pred += mp.projs[ind][ii][..., None] * a
+    assert np.allclose(Y, Y_pred)
